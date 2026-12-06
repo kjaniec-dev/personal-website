@@ -4,15 +4,17 @@ date: '2026-12-06T12:00:00Z'
 lastmod: '2026-12-06'
 tags: ['development', 'architecture', 'devops', 'security', 'productivity']
 draft: false
-summary: 'How I use autonomous coding agents without giving up architectural ownership: executable contracts, isolated workspaces, independent review, reproducible evidence, and a lightweight path to shipping.'
+summary: 'A practical Claude Code and Codex workflow: write a feature contract, catch a cross-tenant bug, prove a regression test works, review an exact Git revision, and ship with two meaningful approval points.'
 layout: PostSimple
 ---
 
-An AI coding agent can implement a feature, write its tests, fix the lint errors, and open a pull request before I finish my coffee. That is useful. It is not, by itself, evidence that the feature is correct.
+One of the first things I would check in an AI-generated data export feature is not the export itself. It is the download endpoint. Does it check that the caller can access the export's project, or does it just look up an export by ID?
 
-I use Claude Code and Codex regularly. I want them to be autonomous enough to solve real engineering problems, not just complete the next line of code. But I also want to be able to explain why a change is safe, what it guarantees, and how to recover if it fails.
+The second implementation can pass every happy-path test. It can also expose another tenant's data. Asking the same agent to "make sure the code is secure" is not a particularly useful way to distinguish the two.
 
-Earlier this year I wrote about [planning, context management, and parallel agents](/blog/how-to-use-ai-for-development). Since then, I have spent more time thinking about what happens after an agent can write code effectively. The interesting question is no longer how to generate more code. It is how to turn that capability into software I am willing to maintain.
+I use Claude Code and Codex regularly, and my workflow has changed since I wrote about [planning, context management, and parallel agents](/blog/how-to-use-ai-for-development). I now prefer two meaningful approval points for a substantial feature: agree on the contract, then accept the reviewed result. In between, the agent should be able to work without me supervising every command.
+
+I'll walk through that workflow using a fictional multi-tenant export feature, including the prompts, a deliberately broken implementation, a regression test, and the Git commands I would use to hand the result to a reviewer. The example is illustrative, not a report of a real security incident.
 
 ## Prototyping and engineering are different modes
 
@@ -22,7 +24,7 @@ The problem starts when the prototype becomes a production system without changi
 
 Those questions do not disappear because the implementation was generated rather than typed. The same applies to code written entirely by hand.
 
-For me, engineering with AI means delegating implementation while keeping ownership of the outcomes, contracts, and acceptable risks. The agent can propose the design. It does not get to silently decide what correctness means.
+For a prototype, I might not even write a plan. For an export of customer data, I want to decide the access rules and failure behavior before the first implementation. Both modes are useful; confusing them is expensive.
 
 ## Start with a contract, not a file list
 
@@ -36,8 +38,11 @@ Goal: allow a project owner to download a data export.
 Contracts:
 - Only an authorized owner may request or download an export.
 - Every query must remain scoped to the tenant and project.
+- Authorization is checked at download time, not just at creation.
+- Return 404 for inaccessible or nonexistent export IDs.
 - The export represents a consistent snapshot.
 - A failed export must never be exposed as complete.
+- Retry of the same job must not publish multiple completed exports.
 
 Constraints:
 - Reuse the existing authorization and storage abstractions.
@@ -54,7 +59,11 @@ the authorization model or public API.
 
 This leaves room for the agent to choose implementation details. It also makes review possible: I can compare the actual change with the contract rather than with an imagined implementation.
 
-For a straightforward bug fix, the contract may be two sentences and a regression test. A database migration or security-sensitive feature deserves more work up front. The size of the plan should follow the risk, not the size of the diff.
+Before approving the plan, I ask the agent to read the repository and answer three questions: where is authorization enforced today, what happens if a worker crashes after uploading the file but before updating the database, and can the existing job infrastructure satisfy the retry contract? The answers determine whether the feature is a small extension or a design change.
+
+I also give the agent an explicit execution rule: after plan approval, implement the whole feature, run targeted checks as you go, and stop only if a contract needs to change or a real blocker appears. Do not stop after every completed subtask.
+
+For a straightforward bug fix, two sentences and a regression test may be enough. I scale the plan to the risk, not the size of the diff.
 
 ## Give the agent autonomy inside a boundary
 
@@ -92,7 +101,50 @@ Distinguish confirmed defects from unverified risks.
 Do not modify the implementation during review.
 ```
 
-A useful finding describes a concrete failure. For example, an export endpoint checks that a user owns a project when creating an export, but the download endpoint looks up the export by ID alone. That is a reason to block the merge. A preference for a different variable name usually is not.
+### What a useful finding looks like
+
+Here is a simplified TypeScript example. Assume the HTTP layer has already authenticated the caller and validated the ID. The repository and storage interfaces are illustrative.
+
+```ts
+// Broken: authentication is not resource authorization.
+const job = await exports.findById(exportId)
+if (!job || job.status !== 'complete') return notFound()
+return storage.download(job.objectKey)
+```
+
+The creation endpoint could have perfect authorization and this download path would still be vulnerable. The export ID is not a permission.
+
+A review finding should tell the implementer what to fix:
+
+```text
+HIGH — GET /exports/:id lacks resource authorization.
+Reproduction: authenticated user B requests the completed
+export created by user A in another tenant.
+Expected: 404; no storage download.
+Actual (from code inspection): lookup by ID alone can
+return A's object.
+Fix: scope lookup and enforce current project permissions.
+Add a regression test exercising the real route.
+```
+
+Notice that the finding distinguishes a code-inspection conclusion from an executed reproduction. The reviewer should not report an observed HTTP response if it did not run the request.
+
+A possible correction, assuming the existing authorization abstraction supports these checks:
+
+```ts
+const job = await exports.findByTenantAndId(
+  actor.tenantId, exportId
+)
+if (!job || job.status !== 'complete') return notFound()
+if (!(await authz.canExport(actor, job.projectId))) {
+  return notFound()
+}
+return storage.download(job.objectKey)
+```
+
+The second permission check matters even within the same tenant: someone whose project access was revoked after export creation must not retain download access. In a real application, I would also inspect how the storage endpoint or signed URLs enforce the chosen access and expiry policy. The snippets are not a complete export implementation.
+
+I would block a merge for this finding, but not for a reviewer's preference for a different variable name.
 
 Two agents agreeing does not prove correctness. They can share blind spots, misunderstand the same requirement, or trust the same weak test. Independent review is another opportunity to catch errors, not a substitute for evidence or human judgment.
 
@@ -112,7 +164,28 @@ For the export example, I would want cases such as:
 | Storage fails midway | No completed export is exposed |
 | A failed operation is retried | Recovery follows the documented retry contract |
 
-I also use negative controls where they are worth the effort. Temporarily remove an authorization check or break a relevant predicate in a disposable working tree. Does the regression test fail for the intended reason? Restore the implementation and verify the test passes again. A test that cannot detect the defect it claims to protect against needs more work.
+### Prove that the regression test can fail
+
+A test of a mocked authorization helper alone will not catch a route that never calls it. Test at the boundary where the defect matters. Here is a Vitest-style sketch using fictional integration-test fixtures:
+
+```ts
+it('denies a foreign tenant access to a completed export', async () => {
+  const job = await fixtures.completedExport({ owner: alice })
+  const own = await api.as(alice).get('/exports/' + job.id)
+  expect(own.status).toBe(200)
+
+  storage.download.mockClear()
+  const foreign = await api.as(bob).get('/exports/' + job.id)
+  expect(foreign.status).toBe(404)
+  expect(storage.download).not.toHaveBeenCalled()
+})
+```
+
+The fixture must give Alice and Bob different tenant memberships, and the request must go through the real route, authorization logic, and repository against a test database. Only the storage boundary is mocked here. A positive control prevents a route that always returns 404 from passing unnoticed. A separate test should revoke access within Alice's tenant and check that downloads are then denied.
+
+For an important security regression, I want one more piece of evidence: deliberately reintroduce the original ID-only lookup in a disposable worktree and run this test. It should fail on the foreign request assertion, not because the code no longer compiles. Restore the correct code and run it again.
+
+This is a small, targeted negative control (a manual form of mutation testing), not a requirement to mutate every line of every feature. In the review report I want the three states recorded: correct implementation passes, broken implementation fails for the expected reason, restored implementation passes. These are expected results for the example, not test runs I performed for this article.
 
 The same idea applies outside web applications. In a deterministic game simulation, I can execute a fixed sequence of commands and compare the resulting state against a known expectation. A renderer can change without rewriting simulation rules. Headless tests make it possible to validate those rules without opening the game for every small change.
 
@@ -131,7 +204,34 @@ For changes that deserve a formal review, I prefer a short handoff with:
 
 I do not need a large evidence package for a typo. For a security boundary, a persistence change, or a complex simulation, being able to reproduce the result is worth the additional effort.
 
-The reviewed commit matters. If an agent fixes a finding after approval, that produces a new commit. The fix and the relevant checks need to be reviewed on the new revision. Approval for an earlier revision is not automatically approval for whatever happens to be at the branch tip later.
+### A handoff I can reproduce
+
+In a fresh reviewer session, I start with the actual Git objects, not a summary copied from the implementing agent:
+
+```bash
+git fetch origin main
+HEAD_SHA=$(git rev-parse HEAD)
+BASE_SHA=$(git merge-base origin/main "$HEAD_SHA")
+
+git status --short
+git diff --stat "$BASE_SHA" "$HEAD_SHA"
+git diff "$BASE_SHA" "$HEAD_SHA"
+```
+
+The working tree should be clean. The base is the common ancestor with the intended target branch; for stacked PRs, use the actual target instead of main. Record the full SHAs in the review. Run tests against that revision, not a working tree with undocumented fixes.
+
+For GitHub repositories with the GitHub CLI installed and authenticated, I can also inspect the PR checks and make the merge conditional on the approved head:
+
+```bash
+gh pr checks 123
+gh pr view 123 --json headRefOid
+# Only after approval; use the SHA recorded by the reviewer:
+gh pr merge 123 --squash --match-head-commit "$REVIEWED_SHA"
+```
+
+Here, 123 is an example PR number. REVIEWED_SHA must be set to the previously approved full commit SHA, not obtained from the latest branch tip at merge time. The head guard is not a replacement for required checks or validating compatibility with the current target branch. I also do not bypass branch protection.
+
+If an agent fixes a finding after approval, that produces a new commit. Review the delta, rerun the affected checks and record a new approval. I do not need to restart the entire review for a spelling correction, but I do need to know what changed.
 
 A useful agent workflow should also distinguish a test failure from an environment failure, and both from a test that was never run. Reporting a skipped platform check as a pass is worse than reporting it as pending.
 
@@ -155,7 +255,20 @@ That is where I want to spend my attention: product decisions, architecture, tra
 
 Once agents become reliable at following a process, it is tempting to add more stages to that process. Every intermediate step gets a plan, a checkpoint, a report, a review, and an approval.
 
-I have found that this can become its own bottleneck. A two-hour CI pipeline triggered after every minor correction, or five manual acceptance rounds for one feature, is not necessarily better engineering than a shorter feedback loop.
+I have run into both problems in my own projects: long CI pipelines that made the correction loop expensive, and manual acceptance split into too many small rounds. The first impulse was to keep adding checks. A more useful question was which checks actually needed to run at each stage.
+
+On a game project, for instance, I separated a fast automated CI path from longer engine smoke checks. They serve different purposes: the fast path catches ordinary regressions while the change is still cheap to fix; the longer checks provide engine-specific evidence at acceptance. A short run is not equivalent to the full suite, and I would never report it as such.
+
+Here is how I decide how much process a change needs:
+
+| Change | Inner loop | Before merge |
+| --- | --- | --- |
+| Documentation or copy | Content validation | Diff review and build if content is compiled |
+| Ordinary application feature | Targeted unit and integration tests | Relevant CI, review, product check if needed |
+| Authorization or persistence | Boundary tests and negative controls | Broader integration checks, independent review, recovery or compatibility checks |
+| Game simulation rule | Deterministic headless tests | Relevant golden comparisons and one engine acceptance session |
+
+This is a starting point, not permission to skip required repository checks.
 
 My preferred starting point is a small workflow:
 
@@ -181,14 +294,38 @@ Fast local checks belong in the inner loop. Broader integration and platform che
 
 The point is to remove waiting and repetition while preserving the checks that actually prevent important failures. A small documentation change does not need the same gate as a new authentication mechanism.
 
-## What I optimize for
+## Try this on your next feature
 
-I do not measure an AI development workflow by how many lines it generates, how many agents run in parallel, or how much of the repository changed while I was away.
+You do not need an orchestration framework or a fleet of agents. Start with one implementer, one fresh review session, a branch and the test suite you already have.
 
-I care about whether the resulting software solves the intended problem, whether the change is understandable and verifiable, and whether I can continue developing it without accumulating unnecessary complexity.
+Copy this into a GitHub issue or a short task document:
 
-Sometimes the best outcome of an agent session is a much smaller implementation than the one I originally imagined. Sometimes it is a decision not to build the feature at all.
+```markdown
+## Outcome
+What should the user be able to do?
 
-AI has changed how much implementation work I can delegate. It has not changed who is responsible for what gets shipped.
+## Contracts
+- What must be true?
+- What must never happen?
 
-That is the distinction I make between vibe coding and engineering with AI.
+## Constraints
+Existing behavior, dependencies and security boundaries.
+
+## Evidence
+One positive case, one meaningful failure case,
+and the commands needed to verify them.
+
+## Escalation
+Stop for changed contracts, security boundaries
+or unresolved blockers. Otherwise work autonomously.
+
+## Final handoff
+Base/head SHA, changed behavior, test results,
+skipped checks, review findings and manual acceptance.
+```
+
+Agree on the brief once, let the agent implement it, then use a new session to review the actual diff. Pick one important regression test and ask what specific broken implementation it would catch. For a meaningful security or correctness risk, prove that it catches that defect. Finally, approve the revision that was actually reviewed.
+
+If the process feels heavy, remove a redundant approval before removing a meaningful test. If the agent keeps making the same mistake, move the rule into repository instructions or an executable check instead of repeating it in every prompt.
+
+The goal is not to generate more code per hour. It is to shorten the distance between a product decision and a change I can confidently ship. AI has changed how much of the work I can delegate, not who is responsible for what gets shipped.
