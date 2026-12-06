@@ -1,0 +1,194 @@
+---
+title: "I Don't Vibe Code. I Engineer with AI."
+date: '2026-12-06T12:00:00Z'
+lastmod: '2026-12-06'
+tags: ['development', 'architecture', 'devops', 'security', 'productivity']
+draft: false
+summary: 'How I use autonomous coding agents without giving up architectural ownership: executable contracts, isolated workspaces, independent review, reproducible evidence, and a lightweight path to shipping.'
+layout: PostSimple
+---
+
+An AI coding agent can implement a feature, write its tests, fix the lint errors, and open a pull request before I finish my coffee. That is useful. It is not, by itself, evidence that the feature is correct.
+
+I use Claude Code and Codex regularly. I want them to be autonomous enough to solve real engineering problems, not just complete the next line of code. But I also want to be able to explain why a change is safe, what it guarantees, and how to recover if it fails.
+
+Earlier this year I wrote about [planning, context management, and parallel agents](/blog/how-to-use-ai-for-development). Since then, I have spent more time thinking about what happens after an agent can write code effectively. The interesting question is no longer how to generate more code. It is how to turn that capability into software I am willing to maintain.
+
+## Prototyping and engineering are different modes
+
+There is nothing wrong with describing an idea and letting an agent build a prototype. I do that when I want to explore an interaction, compare approaches, or find out whether an idea is worth pursuing.
+
+The problem starts when the prototype becomes a production system without changing the way decisions are made. A working demo does not tell me whether two concurrent requests can corrupt state, whether an interrupted operation can be retried, or whether the application exposes another user's data.
+
+Those questions do not disappear because the implementation was generated rather than typed. The same applies to code written entirely by hand.
+
+For me, engineering with AI means delegating implementation while keeping ownership of the outcomes, contracts, and acceptable risks. The agent can propose the design. It does not get to silently decide what correctness means.
+
+## Start with a contract, not a file list
+
+I used to give agents quite detailed implementation plans. That is still useful when the order of changes matters, but specifying every file and class can be counterproductive. If the agent has better knowledge of the repository, I want it to use that knowledge.
+
+Consider a hypothetical feature in a multi-tenant application: exporting a project's data. A useful brief would look like this:
+
+```text
+Goal: allow a project owner to download a data export.
+
+Contracts:
+- Only an authorized owner may request or download an export.
+- Every query must remain scoped to the tenant and project.
+- The export represents a consistent snapshot.
+- A failed export must never be exposed as complete.
+
+Constraints:
+- Reuse the existing authorization and storage abstractions.
+- Preserve existing API behavior.
+- Do not introduce a new infrastructure service without approval.
+
+Evidence:
+- Cover cross-tenant access, incomplete exports and retries.
+- Report the commands executed and their results.
+
+Escalate if a contract cannot be satisfied without changing
+the authorization model or public API.
+```
+
+This leaves room for the agent to choose implementation details. It also makes review possible: I can compare the actual change with the contract rather than with an imagined implementation.
+
+For a straightforward bug fix, the contract may be two sentences and a regression test. A database migration or security-sensitive feature deserves more work up front. The size of the plan should follow the risk, not the size of the diff.
+
+## Give the agent autonomy inside a boundary
+
+I want the coding agent to run builds, tests, and local services without interrupting me for every command. I do not want that convenience to grant it access to everything on my machine.
+
+My setup uses [Docker Sandboxes for Claude Code and Codex](/blog/docker-sandboxes). I also use Git worktrees to separate feature branches and keep a [canonical AGENTS.md](/blog/agents-md-one-file-for-every-agent) for project-specific instructions.
+
+These solve different problems:
+
+- A worktree separates working directories and branches. It is not a security boundary.
+- A sandbox limits the resources an agent can reach, subject to its mounts, credentials, network policy, and runtime configuration.
+- Repository instructions tell the agent which commands, conventions, and constraints to follow. They are guidance, not an access-control mechanism.
+
+I keep the writable scope intentional, avoid mounting unrelated directories, and limit credentials and network access to what the task needs. An agent with write access to a repository can still delete files or introduce malicious changes there. Isolation reduces the blast radius; it does not make the resulting patch trustworthy.
+
+The distinction matters when using MCP tools, too. Giving an agent a tool that can modify a remote system is a separate permission decision from letting it edit local source code.
+
+## Separate implementation from review
+
+One of the most useful changes in my workflow is giving implementation and technical review to separate agents or sessions. Claude Code might implement the feature and Codex might review it. The roles can be reversed. I care more about the separation than the brand.
+
+The implementing agent has spent time making decisions, following dead ends, and fixing failures. Its final explanation is valuable, but it is not the same thing as examining the result with fresh context.
+
+I give the reviewer the agreed contract, the base and head commits, the diff, relevant repository context, and the available test evidence. I ask it to look for specific failures, not to summarize the author's work.
+
+```text
+Review the proposed change against the agreed contract.
+Inspect the actual diff and relevant unchanged code.
+Look for correctness, security and compatibility regressions.
+Challenge the tests: would they fail for a broken implementation?
+
+Report actionable findings with file locations, severity,
+failure scenarios and the evidence supporting each finding.
+Distinguish confirmed defects from unverified risks.
+Do not modify the implementation during review.
+```
+
+A useful finding describes a concrete failure. For example, an export endpoint checks that a user owns a project when creating an export, but the download endpoint looks up the export by ID alone. That is a reason to block the merge. A preference for a different variable name usually is not.
+
+Two agents agreeing does not prove correctness. They can share blind spots, misunderstand the same requirement, or trust the same weak test. Independent review is another opportunity to catch errors, not a substitute for evidence or human judgment.
+
+## Tests should be executable contracts
+
+AI makes writing tests cheap. It also makes writing hundreds of tests that assert very little cheap.
+
+I care about what a test can detect. If an authorization regression would still leave the suite green, the number of passing tests is irrelevant to that regression.
+
+For the export example, I would want cases such as:
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Owner requests an export | Export is created for the correct project |
+| Another tenant requests the same project | Access is denied |
+| Another tenant guesses an export ID | No export data is returned |
+| Storage fails midway | No completed export is exposed |
+| A failed operation is retried | Recovery follows the documented retry contract |
+
+I also use negative controls where they are worth the effort. Temporarily remove an authorization check or break a relevant predicate in a disposable working tree. Does the regression test fail for the intended reason? Restore the implementation and verify the test passes again. A test that cannot detect the defect it claims to protect against needs more work.
+
+The same idea applies outside web applications. In a deterministic game simulation, I can execute a fixed sequence of commands and compare the resulting state against a known expectation. A renderer can change without rewriting simulation rules. Headless tests make it possible to validate those rules without opening the game for every small change.
+
+Golden files are useful in this setting, but updating a golden file simply because a test failed removes its value. I want to understand the behavioral change before accepting a new baseline.
+
+## Review the commit, not the conversation
+
+An agent saying that all tests pass is a report. A CI run attached to a specific commit is evidence of what that pipeline actually executed.
+
+For changes that deserve a formal review, I prefer a short handoff with:
+
+- The exact base and head commit SHAs.
+- The agreed scope and any explicitly approved contract changes.
+- Test commands, results, and any skipped or unavailable checks.
+- Known limitations and the remaining manual acceptance steps.
+
+I do not need a large evidence package for a typo. For a security boundary, a persistence change, or a complex simulation, being able to reproduce the result is worth the additional effort.
+
+The reviewed commit matters. If an agent fixes a finding after approval, that produces a new commit. The fix and the relevant checks need to be reviewed on the new revision. Approval for an earlier revision is not automatically approval for whatever happens to be at the branch tip later.
+
+A useful agent workflow should also distinguish a test failure from an environment failure, and both from a test that was never run. Reporting a skipped platform check as a pass is worse than reporting it as pending.
+
+## Keep the human in the decisions that matter
+
+I do not want to approve every local command, every refactor, or every ordinary implementation choice. That defeats much of the point of an autonomous agent.
+
+I do want to make or explicitly approve decisions that affect:
+
+- Product behavior and externally visible contracts.
+- Security boundaries, permissions, and sensitive data handling.
+- Destructive migrations and changes that are difficult to reverse.
+- New infrastructure costs or significant long-term dependencies.
+- Acceptance of known regressions and release readiness.
+
+Some things also need human testing. A game can pass its simulation suite and still feel wrong. A web application can pass its unit tests and still be confusing to use. Automated browser tests, screenshots, and agent-assisted playtesting help, but they do not decide whether the experience matches what I intended.
+
+That is where I want to spend my attention: product decisions, architecture, trade-offs, and acceptance rather than supervising routine execution.
+
+## Remove ceremony before removing safeguards
+
+Once agents become reliable at following a process, it is tempting to add more stages to that process. Every intermediate step gets a plan, a checkpoint, a report, a review, and an approval.
+
+I have found that this can become its own bottleneck. A two-hour CI pipeline triggered after every minor correction, or five manual acceptance rounds for one feature, is not necessarily better engineering than a shorter feedback loop.
+
+My preferred starting point is a small workflow:
+
+```text
+Agree on the outcome and constraints
+                 |
+                 v
+Implement autonomously and run targeted checks
+                 |
+                 v
+Open a draft PR and perform independent review
+                 |
+                 v
+Resolve findings and run the relevant final checks
+                 |
+                 v
+Accept the exact reviewed revision and merge
+```
+
+During implementation, the agent should stop for an unexpected contract change, a meaningful security risk, or an unresolved blocker, not simply because it has finished another subtask.
+
+Fast local checks belong in the inner loop. Broader integration and platform checks belong at meaningful boundaries. Where manual testing is required, I prefer one consolidated acceptance session with specific scenarios rather than a stream of nearly identical forms.
+
+The point is to remove waiting and repetition while preserving the checks that actually prevent important failures. A small documentation change does not need the same gate as a new authentication mechanism.
+
+## What I optimize for
+
+I do not measure an AI development workflow by how many lines it generates, how many agents run in parallel, or how much of the repository changed while I was away.
+
+I care about whether the resulting software solves the intended problem, whether the change is understandable and verifiable, and whether I can continue developing it without accumulating unnecessary complexity.
+
+Sometimes the best outcome of an agent session is a much smaller implementation than the one I originally imagined. Sometimes it is a decision not to build the feature at all.
+
+AI has changed how much implementation work I can delegate. It has not changed who is responsible for what gets shipped.
+
+That is the distinction I make between vibe coding and engineering with AI.
