@@ -4,358 +4,179 @@ date: '2026-12-10T12:00:00Z'
 lastmod: '2026-12-10'
 tags: ['development', 'architecture', 'devops', 'security', 'productivity']
 draft: false
-summary: 'A practical ChatGPT and Claude Code workflow: write a feature contract, catch a cross-tenant bug, prove a regression test works, review an exact Git revision, and ship with two meaningful approval points.'
+summary: 'How I plan software with ChatGPT, let Claude Code implement it, and review the result before shipping — with a simple example and prompts you can reuse.'
 layout: PostSimple
 ---
 
-One of the first things I would check in an AI-generated data export feature is not the export itself. It is the download endpoint. Does it check that the caller can access the export's project, or does it just look up an export by ID?
+When I start working on a new feature, I often open ChatGPT before I open my IDE.
 
-The second implementation can pass every happy-path test. It can also expose another tenant's data. Asking the same agent to "make sure the code is secure" is not a particularly useful way to distinguish the two.
+Not because I want it to write the code. I want to discuss what I am building, whether my idea makes sense, and whether there is a simpler way to solve the problem. Once I have a direction, I hand the work over to Claude Code. When it finishes, I bring the result back to ChatGPT for review.
 
-My workflow has changed since I wrote about [planning, context management, and parallel agents](/blog/how-to-use-ai-for-development). A surprising amount of my work now starts in ChatGPT rather than in a coding agent's terminal. I use it as a place to explore product ideas, challenge architectural assumptions, prepare implementation briefs, and review the results Claude Code brings back. Codex is another tool I use when the task calls for it, but a Claude Code implementation does not automatically mean a Codex review.
+This has become a significant part of how I develop software.
 
-For substantial features, I aim for two meaningful approval points: agree on the plan, then accept the reviewed result. I still own both decisions. Between them, the coding agent should be able to work without me supervising every command.
+The term *vibe coding* is often used for a style of development where you describe what you want in natural language, let AI generate the code, and keep prompting until the result looks right. That can be a great way to explore an idea or build a prototype.
 
-I'll walk through that workflow using a fictional multi-tenant export feature, including the prompts, a deliberately broken implementation, a regression test, and the Git commands I would use to hand the result to a reviewer. The example is illustrative, not a report of a real security incident.
+But a feature that looks right is not necessarily a feature that works correctly. When I intend to maintain and ship the software, I need a different way of working: one that lets AI do much of the implementation while I remain responsible for the decisions and the result.
 
-## Prototyping and engineering are different modes
+## How I divide the work
 
-There is nothing wrong with describing an idea and letting an agent build a prototype. I do that when I want to explore an interaction, compare approaches, or find out whether an idea is worth pursuing.
+There are three roles in my typical workflow:
 
-The problem starts when the prototype becomes a production system without changing the way decisions are made. A working demo does not tell me whether two concurrent requests can corrupt state, whether an interrupted operation can be retried, or whether the application exposes another user's data.
+| Who | Responsibility |
+| --- | --- |
+| Me | Decide what to build, make trade-offs, approve the plan and accept the result |
+| ChatGPT | Explore ideas, challenge assumptions, prepare briefs and review the implementation |
+| Claude Code | Inspect the repository, implement changes, run tests and prepare a pull request |
 
-Those questions do not disappear because the implementation was generated rather than typed. The same applies to code written entirely by hand.
+Claude Code is a coding agent: unlike a plain chat conversation, it can work directly with the repository, edit files and execute development commands. I also use Codex, either for implementation or review, depending on the task. The tools are interchangeable; the separation of responsibilities is the important part.
 
-For a prototype, I might not even write a plan. For an export of customer data, I want to decide the access rules and failure behavior before the first implementation. Both modes are useful; confusing them is expensive.
+For a substantial feature, the workflow looks like this:
 
-## Start the conversation in ChatGPT, not in the terminal
+```text
+Me + ChatGPT: discuss the idea and define the outcome
+       |
+Claude Code: inspect the code and propose a plan
+       |
+Me: approve the plan
+       |
+Claude Code: implement, test and prepare the PR
+       |
+ChatGPT: review the changes and evidence
+       |
+Claude Code: address findings; ChatGPT: review fixes
+       |
+Me: accept the result and approve the merge
+```
 
-When I have a new feature in mind, I often start by discussing it with ChatGPT. At this stage I am not asking for code. I want to explore alternatives, decide what the feature should do, identify risks, and turn the discussion into a brief I can give to Claude Code. Sometimes that conversation changes the feature considerably before any code is written.
+There are normally two meaningful approval points: before implementation and before merge. I do not want to supervise every file edit in between. The process is lighter for small changes and more rigorous when the risks justify it.
 
-A useful starting prompt is:
+Here is how that works in practice.
+
+## 1. Discuss the problem before writing code
+
+Imagine I want to add a button that lets the owner of a project download its data as a CSV file. This is a fictional example, but the workflow is the one I use.
+
+I could tell a coding agent to add the button and an export endpoint. Instead, I start by discussing the feature with ChatGPT.
+
+A few questions quickly come up. Who should be allowed to export data? What if the export fails? What if someone loses access to the project after the file is generated? Does the feature even need a background job, or is a simple synchronous export enough?
+
+These are product and architecture decisions, not questions about TypeScript syntax.
+
+A prompt I would use to start the discussion:
 
 ```text
 Help me design this feature before implementation.
 Challenge my assumptions and suggest simpler alternatives.
-Separate product decisions from implementation details.
-Identify invariants, failure cases and acceptance criteria.
-Mark assumptions that need verification in the repository.
-When we agree, produce a concise brief for the coding agent.
+Identify important failure cases and decisions I need to make.
+Do not invent details about the existing codebase.
+When we agree, prepare a brief for the coding agent.
 ```
 
-ChatGPT is not automatically working with an up-to-date checkout. I do not want it to invent file names or pretend it knows how an existing subsystem behaves. I give Claude Code the brief and let it inspect the repository, challenge assumptions and propose a concrete implementation plan. If it finds something that changes the design, I bring that back into the discussion before approving the plan.
+The answer is not automatically a plan to implement. I discuss the suggestions, reject unnecessary complexity, and make the decisions that matter.
 
-This is a feedback loop, not a one-way prompt generator. I can decide the architecture with ChatGPT while letting the coding agent choose the details that depend on the actual code.
+For our export feature, the resulting brief might be:
 
-Consider a hypothetical feature in a multi-tenant application: exporting a project's data. A useful brief would look like this:
+- **Outcome:** A project owner can download their data as a CSV.
+- **Rules:** Users cannot download data from projects they do not have permission to access. Failed exports must not be presented as complete.
+- **Constraints:** Reuse the existing authorization and storage mechanisms. Do not introduce a new service unless necessary and approved.
+- **Acceptance:** An authorized user can download the correct data; an unauthorized user cannot; failures are handled cleanly.
+
+These rules form a contract: an agreement about what must be true regardless of how the feature is implemented.
+
+## 2. Let the coding agent turn the idea into a plan
+
+ChatGPT may not have access to the current source code. Even when it does, I want the proposed design checked against the actual repository.
+
+I give Claude Code the brief and ask it to investigate first. It might find an existing export mechanism we can reuse, or discover that the current authorization model works differently from what we assumed.
+
+If something changes the design, I bring that information back to ChatGPT and reconsider the decision. Otherwise, I approve the plan and let Claude Code work.
+
+I give it freedom over routine implementation choices, with a clear instruction to stop if it needs to change an agreed rule, introduce a significant new dependency, or resolve a blocker that requires my decision.
+
+I use [Docker Sandboxes](/blog/docker-sandboxes) to limit the agent's access to my machine. Project-specific instructions live in [AGENTS.md](/blog/agents-md-one-file-for-every-agent). This makes it easier to work autonomously without confusing permission to edit a repository with permission to access everything on the host.
+
+## 3. Review the result, not the agent's confidence
+
+When Claude Code finishes, it can tell me the feature is implemented and the tests pass. That is a useful report, but it does not settle whether the implementation meets the original requirements.
+
+I usually return to the ChatGPT conversation where the design started. It already contains the reasons behind the decisions, so I can ask it to compare the implementation against what we agreed.
+
+I need to provide more than Claude's summary. For a meaningful review, I share:
+
+- The agreed brief and any approved changes.
+- The actual code changes (the Git diff or pull request) and relevant surrounding code.
+- The commit being reviewed, the test results and any checks that could not be run.
+
+Depending on the project, that can mean repository access or a small package of source files and test logs. If ChatGPT cannot inspect the relevant code, I treat its response as advice, not a completed code review.
+
+Here is a review prompt:
 
 ```text
-Goal: allow a project owner to download a data export.
+Review this implementation against our agreed requirements.
+Look for concrete correctness, security and compatibility issues.
+Check whether the tests would detect a broken implementation.
 
-Contracts:
-- Only an authorized owner may request or download an export.
-- Every query must remain scoped to the tenant and project.
-- Authorization is checked at download time, not just at creation.
-- Return 404 for inaccessible or nonexistent export IDs.
-- The export represents a consistent snapshot.
-- A failed export must never be exposed as complete.
-- Retry of the same job must not publish multiple completed exports.
-
-Constraints:
-- Reuse the existing authorization and storage abstractions.
-- Preserve existing API behavior.
-- Do not introduce a new infrastructure service without approval.
-
-Evidence:
-- Cover cross-tenant access, incomplete exports and retries.
-- Report the commands executed and their results.
-
-Escalate if a contract cannot be satisfied without changing
-the authorization model or public API.
+For each finding, explain the failure scenario, point to the
+relevant code and suggest how to verify the fix.
+Distinguish confirmed problems from assumptions.
+Do not approve anything you cannot verify.
 ```
 
-This leaves room for the agent to choose implementation details. It also makes review possible: I can compare the actual change with the contract rather than with an imagined implementation.
+Back to the CSV export. Imagine Alice owns Project A and Bob owns Project B. The review discovers that the download endpoint checks whether a user is logged in, but not whether that user can access the requested project.
 
-Before approving the plan, I ask Claude Code to read the repository and answer three questions: where is authorization enforced today, what happens if a worker crashes after uploading the file but before updating the database, and can the existing job infrastructure satisfy the retry contract? The answers determine whether the feature is a small extension or a design change.
+Alice can export her data successfully. The happy-path test passes. Bob, however, could request Alice's export by its ID.
 
-I also give the agent an explicit execution rule: after plan approval, implement the whole feature, run targeted checks as you go, and stop only if a contract needs to change or a real blocker appears. Do not stop after every completed subtask.
+This is why a second review matters: the feature works when used as intended, but violates an important rule when used differently.
 
-For a straightforward bug fix, two sentences and a regression test may be enough. I scale the plan to the risk, not the size of the diff.
+I send the finding back to Claude Code, ask it to fix the authorization and add a regression test, then review the correction. I do not need to tell it which class or function to edit if it can determine that itself.
 
-## Give the agent autonomy inside a boundary
+## 4. Ask what the tests actually prove
 
-I want the coding agent to run builds, tests, and local services without interrupting me for every command. I do not want that convenience to grant it access to everything on my machine.
+The number of passing tests is less interesting to me than the failures they can detect.
 
-My setup uses [Docker Sandboxes for Claude Code and Codex](/blog/docker-sandboxes). I also use Git worktrees to separate feature branches and keep a [canonical AGENTS.md](/blog/agents-md-one-file-for-every-agent) for project-specific instructions.
+In this example, the regression test should demonstrate two things:
 
-These solve different problems:
-
-- A worktree separates working directories and branches. It is not a security boundary.
-- A sandbox limits the resources an agent can reach, subject to its mounts, credentials, network policy, and runtime configuration.
-- Repository instructions tell the agent which commands, conventions, and constraints to follow. They are guidance, not an access-control mechanism.
-
-I keep the writable scope intentional, avoid mounting unrelated directories, and limit credentials and network access to what the task needs. An agent with write access to a repository can still delete files or introduce malicious changes there. Isolation reduces the blast radius; it does not make the resulting patch trustworthy.
-
-The distinction matters when using MCP tools, too. Giving an agent a tool that can modify a remote system is a separate permission decision from letting it edit local source code.
-
-## Separate implementation from review
-
-Most often, I bring Claude Code's implementation back to ChatGPT for independent technical review. That is especially useful because the ChatGPT conversation already contains the product decisions, the original constraints and the reasons behind them. I do not need to reconstruct the design rationale from the diff. For other tasks I may use Codex or a separate coding-agent session as the reviewer, particularly if I want someone to inspect or execute things directly in a checkout.
-
-The implementing agent has spent time making decisions, following dead ends, and fixing failures. Its final explanation is valuable, but it is not independent evidence. A review in ChatGPT is only as good as the material it can actually inspect. I provide the agreed contract, base and head commits, actual diff, relevant source and available test evidence, using repository access or an evidence package where appropriate. A summary from Claude Code alone is not enough for a technical approval. If the reviewer cannot inspect a relevant file or verify a runtime claim, I want that limitation recorded rather than guessed away.
-
-I ask the reviewer to look for specific failures, not to summarize the author's work:
-
-```text
-Review the proposed change against the agreed contract.
-Inspect the actual diff and relevant unchanged code.
-Look for correctness, security and compatibility regressions.
-Challenge the tests: would they fail for a broken implementation?
-
-Report actionable findings with file locations, severity,
-failure scenarios and the evidence supporting each finding.
-Distinguish confirmed defects from unverified risks.
-Do not modify the implementation during review.
-```
-
-### What a useful finding looks like
-
-Here is a simplified TypeScript example. Assume the HTTP layer has already authenticated the caller and validated the ID. The repository and storage interfaces are illustrative.
-
-```ts
-// Broken: authentication is not resource authorization.
-const job = await exports.findById(exportId)
-if (!job || job.status !== 'complete') return notFound()
-return storage.download(job.objectKey)
-```
-
-The creation endpoint could have perfect authorization and this download path would still be vulnerable. The export ID is not a permission.
-
-A review finding should tell the implementer what to fix:
-
-```text
-HIGH — GET /exports/:id lacks resource authorization.
-Reproduction: authenticated user B requests the completed
-export created by user A in another tenant.
-Expected: 404; no storage download.
-Actual (from code inspection): lookup by ID alone can
-return A's object.
-Fix: scope lookup and enforce current project permissions.
-Add a regression test exercising the real route.
-```
-
-Notice that the finding distinguishes a code-inspection conclusion from an executed reproduction. The reviewer should not report an observed HTTP response if it did not run the request.
-
-A possible correction, assuming the existing authorization abstraction supports these checks:
-
-```ts
-const job = await exports.findByTenantAndId(
-  actor.tenantId, exportId
-)
-if (!job || job.status !== 'complete') return notFound()
-if (!(await authz.canExport(actor, job.projectId))) {
-  return notFound()
-}
-return storage.download(job.objectKey)
-```
-
-The second permission check matters even within the same tenant: someone whose project access was revoked after export creation must not retain download access. In a real application, I would also inspect how the storage endpoint or signed URLs enforce the chosen access and expiry policy. The snippets are not a complete export implementation.
-
-I would block a merge for this finding, but not for a reviewer's preference for a different variable name.
-
-I take actionable findings back to Claude Code, which fixes the implementation and adds or updates regression tests. I then ask ChatGPT to review the correction against the new commit and the original requirement. I resolve disagreements rather than accepting whichever model sounds more confident.
-
-Two models agreeing does not prove correctness. They can share blind spots, misunderstand the same requirement, or trust the same weak test. Independent review is another opportunity to catch errors, not a substitute for evidence or human judgment.
-
-## Tests should be executable contracts
-
-AI makes writing tests cheap. It also makes writing hundreds of tests that assert very little cheap.
-
-I care about what a test can detect. If an authorization regression would still leave the suite green, the number of passing tests is irrelevant to that regression.
-
-For the export example, I would want cases such as:
-
-| Scenario | Expected behavior |
+| Action | Expected result |
 | --- | --- |
-| Owner requests an export | Export is created for the correct project |
-| Another tenant requests the same project | Access is denied |
-| Another tenant guesses an export ID | No export data is returned |
-| Storage fails midway | No completed export is exposed |
-| A failed operation is retried | Recovery follows the documented retry contract |
+| Alice downloads her own export | Download succeeds |
+| Bob requests Alice's export | Access is denied |
 
-### Prove that the regression test can fail
+For an important security fix, I can go one step further: temporarily restore the broken implementation in a disposable working copy and check that the new test actually fails. After restoring the fix, the test should pass again.
 
-A test of a mocked authorization helper alone will not catch a route that never calls it. Test at the boundary where the defect matters. Here is a Vitest-style sketch using fictional integration-test fixtures:
+This is a simple form of mutation testing. It answers a question that a green test report cannot answer on its own: would this test catch the bug if someone reintroduced it?
 
-```ts
-it('denies a foreign tenant access to a completed export', async () => {
-  const job = await fixtures.completedExport({ owner: alice })
-  const own = await api.as(alice).get('/exports/' + job.id)
-  expect(own.status).toBe(200)
+Not every feature needs this level of verification. But I find it valuable when the consequences of an undetected regression are significant.
 
-  storage.download.mockClear()
-  const foreign = await api.as(bob).get('/exports/' + job.id)
-  expect(foreign.status).toBe(404)
-  expect(storage.download).not.toHaveBeenCalled()
-})
-```
+I also keep automated results separate from manual acceptance. In game development, for example, a simulation can pass every automated test while the interaction still feels wrong. I need to play it. The same applies to a web interface that is technically correct but awkward to use.
 
-The fixture must give Alice and Bob different tenant memberships, and the request must go through the real route, authorization logic, and repository against a test database. Only the storage boundary is mocked here. A positive control prevents a route that always returns 404 from passing unnoticed. A separate test should revoke access within Alice's tenant and check that downloads are then denied.
+## 5. Keep the process small
 
-For an important security regression, I want one more piece of evidence: deliberately reintroduce the original ID-only lookup in a disposable worktree and run this test. It should fail on the foreign request assertion, not because the code no longer compiles. Restore the correct code and run it again.
+There is a trap in this approach: adding so many plans, reviews and approval stages that working with AI becomes slower than writing the code yourself.
 
-This is a small, targeted negative control (a manual form of mutation testing), not a requirement to mutate every line of every feature. In the review report I want the three states recorded: correct implementation passes, broken implementation fails for the expected reason, restored implementation passes. These are expected results for the example, not test runs I performed for this article.
+I have run into this in my own projects, particularly with long CI pipelines and too many separate manual acceptance rounds. I prefer fast feedback during development, broader checks before merge when required, and one consolidated manual acceptance session where it makes sense.
 
-The same idea applies outside web applications. In a deterministic game simulation, I can execute a fixed sequence of commands and compare the resulting state against a known expectation. A renderer can change without rewriting simulation rules. Headless tests make it possible to validate those rules without opening the game for every small change.
+A typo does not need the same workflow as an authentication change.
 
-Golden files are useful in this setting, but updating a golden file simply because a test failed removes its value. I want to understand the behavioral change before accepting a new baseline.
+When I approve a substantial change, I want to know which Git commit was reviewed. If new code is pushed after approval, I review the relevant changes and checks again rather than assuming the earlier approval still applies.
 
-## Review the commit, not the conversation
+And there is an important limitation: ChatGPT and Claude Code can both be wrong. ChatGPT may also be biased toward a design it helped create. For a high-risk change, a fresh review session or another coding agent such as Codex can provide an additional perspective. Agreement between models is not proof of correctness.
 
-An agent saying that all tests pass is a report. A CI run attached to a specific commit is evidence of what that pipeline actually executed.
+I still make the final decision.
 
-For changes that deserve a formal review, I prefer a short handoff with:
+## Try it on your next feature
 
-- The exact base and head commit SHAs.
-- The agreed scope and any explicitly approved contract changes.
-- Test commands, results, and any skipped or unavailable checks.
-- Known limitations and the remaining manual acceptance steps.
+You do not need a complicated multi-agent framework. Take one moderately sized feature and try this: discuss the idea in ChatGPT, turn the discussion into a short brief, let a coding agent inspect the repository and implement an approved plan, then bring the actual result back for review.
 
-I do not need a large evidence package for a typo. For a security boundary, a persistence change, or a complex simulation, being able to reproduce the result is worth the additional effort.
+Start with these three questions:
 
-### A handoff I can reproduce
-
-For a review, I want the actual Git objects or a verifiable diff tied to the same commits, not just a summary copied from the implementing agent. These are commands I or the coding agent can run in the checkout to prepare that evidence for ChatGPT or another reviewer:
-
-```bash
-git fetch origin main
-HEAD_SHA=$(git rev-parse HEAD)
-BASE_SHA=$(git merge-base origin/main "$HEAD_SHA")
-
-git status --short
-git diff --stat "$BASE_SHA" "$HEAD_SHA"
-git diff "$BASE_SHA" "$HEAD_SHA"
-```
-
-The working tree should be clean. The base is the common ancestor with the intended target branch; for stacked PRs, use the actual target instead of main. Record the full SHAs in the review. Run tests against that revision, not a working tree with undocumented fixes. For a larger change, a handoff containing the diff, relevant source files, test logs and acceptance instructions is more useful than repeatedly pasting fragments of the terminal conversation.
-
-For GitHub repositories with the GitHub CLI installed and authenticated, I can also inspect the PR checks and make the merge conditional on the approved head:
-
-```bash
-gh pr checks 123
-gh pr view 123 --json headRefOid
-# Only after approval; use the SHA recorded by the reviewer:
-gh pr merge 123 --squash --match-head-commit "$REVIEWED_SHA"
-```
-
-Here, 123 is an example PR number. REVIEWED_SHA must be set to the previously approved full commit SHA, not obtained from the latest branch tip at merge time. The head guard is not a replacement for required checks or validating compatibility with the current target branch. I also do not bypass branch protection.
-
-If an agent fixes a finding after approval, that produces a new commit. Review the delta, rerun the affected checks and record a new approval. I do not need to restart the entire review for a spelling correction, but I do need to know what changed.
-
-A useful agent workflow should also distinguish a test failure from an environment failure, and both from a test that was never run. Reporting a skipped platform check as a pass is worse than reporting it as pending.
-
-## Keep the human in the decisions that matter
-
-I do not want to approve every local command, every refactor, or every ordinary implementation choice. That defeats much of the point of an autonomous agent.
-
-I do want to make or explicitly approve decisions that affect:
-
-- Product behavior and externally visible contracts.
-- Security boundaries, permissions, and sensitive data handling.
-- Destructive migrations and changes that are difficult to reverse.
-- New infrastructure costs or significant long-term dependencies.
-- Acceptance of known regressions and release readiness.
-
-Some things also need human testing. A game can pass its simulation suite and still feel wrong. A web application can pass its unit tests and still be confusing to use. Automated browser tests, screenshots, and agent-assisted playtesting help, but they do not decide whether the experience matches what I intended.
-
-That is where I want to spend my attention: product decisions, architecture, trade-offs, and acceptance rather than supervising routine execution.
-
-## Remove ceremony before removing safeguards
-
-Once agents become reliable at following a process, it is tempting to add more stages to that process. Every intermediate step gets a plan, a checkpoint, a report, a review, and an approval.
-
-I have run into both problems in my own projects: long CI pipelines that made the correction loop expensive, and manual acceptance split into too many small rounds. The first impulse was to keep adding checks. A more useful question was which checks actually needed to run at each stage.
-
-On a game project, for instance, I separated a fast automated CI path from longer engine smoke checks. They serve different purposes: the fast path catches ordinary regressions while the change is still cheap to fix; the longer checks provide engine-specific evidence at acceptance. A short run is not equivalent to the full suite, and I would never report it as such.
-
-Here is how I decide how much process a change needs:
-
-| Change | Inner loop | Before merge |
-| --- | --- | --- |
-| Documentation or copy | Content validation | Diff review and build if content is compiled |
-| Ordinary application feature | Targeted unit and integration tests | Relevant CI, review, product check if needed |
-| Authorization or persistence | Boundary tests and negative controls | Broader integration checks, independent review, recovery or compatibility checks |
-| Game simulation rule | Deterministic headless tests | Relevant golden comparisons and one engine acceptance session |
-
-This is a starting point, not permission to skip required repository checks.
-
-My preferred workflow for a substantial feature looks like this:
-
-```text
-Me + ChatGPT: explore product and architecture
-                 |
-                 v
-Claude Code: inspect repo and propose a plan
-                 |
-                 v
-Me: approve the plan (gate 1)
-                 |
-                 v
-Claude Code: implement, test, prepare PR and evidence
-                 |
-                 v
-ChatGPT: review code, contracts and evidence
-                 |
-                 v
-Claude Code: address findings; ChatGPT: review fixes
-                 |
-                 v
-Me: manual acceptance where needed, approve (gate 2)
-                 |
-                 v
-Merge the reviewed revision; verify post-merge checks
-```
-
-The actual tools can change. Codex can implement or review when it makes sense. What matters is that the person who owns the product decides the direction, the implementer has enough freedom to deliver, and the reviewer can challenge the result against the original decisions.
-
-During implementation, the agent should stop for an unexpected contract change, a meaningful security risk, or an unresolved blocker, not simply because it has finished another subtask.
-
-Fast local checks belong in the inner loop. Broader integration and platform checks belong at meaningful boundaries. Where manual testing is required, I prefer one consolidated acceptance session with specific scenarios rather than a stream of nearly identical forms.
-
-The point is to remove waiting and repetition while preserving the checks that actually prevent important failures. A small documentation change does not need the same gate as a new authentication mechanism.
-
-## Try this on your next feature
-
-You do not need an orchestration framework or a fleet of agents. Start with a planning conversation in ChatGPT, a coding agent such as Claude Code, a branch and the test suite you already have. Keep the agreed decisions available for the review, whether it happens in the original planning conversation or a separate session supplied with the same contract.
-
-Copy this into a GitHub issue or a short task document:
-
-```markdown
-## Outcome
-What should the user be able to do?
-
-## Contracts
-- What must be true?
+- What should the feature do?
 - What must never happen?
+- How will I know that the implementation is correct?
 
-## Constraints
-Existing behavior, dependencies and security boundaries.
+If you can answer them before asking AI to write the code, you have already made the review much easier.
 
-## Evidence
-One positive case, one meaningful failure case,
-and the commands needed to verify them.
+For more on my tooling, see [my earlier guide to AI-assisted development](/blog/how-to-use-ai-for-development).
 
-## Escalation
-Stop for changed contracts, security boundaries
-or unresolved blockers. Otherwise work autonomously.
+For me, the interesting part of AI-assisted development is not how little code I have to type. It is how much implementation work I can delegate while still understanding the decisions, the risks and the software I ship.
 
-## Final handoff
-Base/head SHA, changed behavior, test results,
-skipped checks, review findings and manual acceptance.
-```
-
-Agree on the brief, let the coding agent inspect the repository and refine the plan, then approve it and let the agent implement it. Bring the actual diff and evidence back to ChatGPT for review rather than asking the implementer to approve its own work. Pick one important regression test and ask what specific broken implementation it would catch. For a meaningful security or correctness risk, prove that it catches that defect. Finally, approve the revision that was actually reviewed.
-
-If the process feels heavy, remove a redundant approval before removing a meaningful test. If the agent keeps making the same mistake, move the rule into repository instructions or an executable check instead of repeating it in every prompt.
-
-The goal is not to generate more code per hour. It is to shorten the distance between a product decision and a change I can confidently ship. AI has changed how much of the work I can delegate, not who is responsible for what gets shipped.
+That is the distinction I make between vibe coding and engineering with AI.
