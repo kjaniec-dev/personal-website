@@ -4,13 +4,13 @@ date: '2026-12-10T12:00:00Z'
 lastmod: '2026-12-10'
 tags: ['development', 'architecture', 'devops', 'security', 'productivity']
 draft: false
-summary: 'How I plan software with ChatGPT, let Claude Code implement it, and review the result before shipping — with a simple example and prompts you can reuse.'
+summary: 'How I plan with ChatGPT, delegate implementation to Claude Code, review the code both myself and with ChatGPT, and personally test each story in the running product.'
 layout: PostSimple
 ---
 
 When I start working on a new feature, I often open ChatGPT before I open my IDE.
 
-Not because I want it to write the code. I want to discuss what I am building, whether my idea makes sense, and whether there is a simpler way to solve the problem. Once I have a direction, I hand the work over to Claude Code. When it finishes, I bring the result back to ChatGPT for review.
+Not because I want it to write the code. I want to discuss what I am building, whether my idea makes sense, and whether there is a simpler way to solve the problem. Once I have a direction, I hand the work over to Claude Code. When it finishes, both ChatGPT and I review the implementation. I also run the product myself and test what was delivered.
 
 This has become a significant part of how I develop software.
 
@@ -24,13 +24,13 @@ There are three roles in my typical workflow:
 
 | Who | Responsibility |
 | --- | --- |
-| Me | Decide what to build, make trade-offs, approve the plan and accept the result |
-| ChatGPT | Explore ideas, challenge assumptions, prepare briefs and review the implementation |
+| Me | Decide what to build, approve the plan, review the code, personally test each story and accept the result |
+| ChatGPT | Explore ideas, challenge assumptions, prepare briefs and perform an additional technical review |
 | Claude Code | Inspect the repository, implement changes, run tests and prepare a pull request |
 
 Claude Code is a coding agent: unlike a plain chat conversation, it can work directly with the repository, edit files and execute development commands. I also use Codex, either for implementation or review, depending on the task. The tools are interchangeable; the separation of responsibilities is the important part.
 
-For a substantial feature, the workflow looks like this:
+I usually develop in stories: small, defined pieces of work with their own acceptance criteria. For a typical story, the workflow looks like this:
 
 ```text
 Me + ChatGPT: discuss the idea and define the outcome
@@ -41,9 +41,11 @@ Me: approve the plan
        |
 Claude Code: implement, test and prepare the PR
        |
-ChatGPT: review the changes and evidence
+Me + ChatGPT: review the code and test evidence
        |
-Claude Code: address findings; ChatGPT: review fixes
+Claude Code: address findings; we review the fixes
+       |
+Me: run the product and test the story myself
        |
 Me: accept the result and approve the merge
 ```
@@ -99,7 +101,9 @@ I use [Docker Sandboxes](/blog/docker-sandboxes) to limit the agent's access to 
 
 When Claude Code finishes, it can tell me the feature is implemented and the tests pass. That is a useful report, but it does not settle whether the implementation meets the original requirements.
 
-I usually return to the ChatGPT conversation where the design started. It already contains the reasons behind the decisions, so I can ask it to compare the implementation against what we agreed.
+I review the actual changes myself, checking the implementation against the agreed design, and I also ask ChatGPT to conduct its own technical review. These are complementary checks, not a transfer of my responsibility to another model.
+
+I usually return to the ChatGPT conversation where the design started. It already contains the reasons behind the decisions, so I can ask it to compare the implementation against what we agreed. I evaluate its findings alongside my own rather than treating its verdict as approval.
 
 I need to provide more than Claude's summary. For a meaningful review, I share:
 
@@ -126,9 +130,9 @@ Back to the CSV export. Imagine Alice owns Project A and Bob owns Project B. The
 
 Alice can export her data successfully. The happy-path test passes. Bob, however, could request Alice's export by its ID.
 
-This is why a second review matters: the feature works when used as intended, but violates an important rule when used differently.
+This is why reviewing from more than one perspective matters: the feature works when used as intended, but violates an important rule when used differently.
 
-I send the finding back to Claude Code, ask it to fix the authorization and add a regression test, then review the correction. I do not need to tell it which class or function to edit if it can determine that itself.
+I send the finding back to Claude Code, ask it to fix the authorization and add a regression test, then both ChatGPT and I review the correction. I do not need to tell it which class or function to edit if it can determine that itself.
 
 ## 4. Ask what the tests actually prove
 
@@ -147,13 +151,21 @@ This is a simple form of mutation testing. It answers a question that a green te
 
 Not every feature needs this level of verification. But I find it valuable when the consequences of an undetected regression are significant.
 
-I also keep automated results separate from manual acceptance. In game development, for example, a simulation can pass every automated test while the interaction still feels wrong. I need to play it. The same applies to a web interface that is technically correct but awkward to use.
+## 5. Run the product yourself after every story
 
-## 5. Keep the process small
+Code review and automated tests are not the end of my workflow. After every story, I personally run the product in its real environment and test the delivered behavior against the acceptance criteria. This applies to both games and ordinary software.
+
+For a game, that means launching it natively and playing the relevant scenario: checking controls, feedback and how the mechanic actually feels. For a web application, it means opening the running application in a real browser and going through the user flow myself. In the CSV example, I would download the file, open it and inspect the contents, then check the relevant failure and access scenarios.
+
+I ask the coding agent for clear steps to reproduce the expected behavior, but I also explore beyond that checklist. If something is wrong, I send the findings back to the agent for correction and verify the result again.
+
+Passing automated tests, technical review by ChatGPT and my own code review are all valuable, but none replaces this hands-on acceptance. I want to experience each increment of the product before approving it, not discover at the end that a series of individually plausible changes produced something I do not want to use.
+
+## 6. Keep the process small
 
 There is a trap in this approach: adding so many plans, reviews and approval stages that working with AI becomes slower than writing the code yourself.
 
-I have run into this in my own projects, particularly with long CI pipelines and too many separate manual acceptance rounds. I prefer fast feedback during development, broader checks before merge when required, and one consolidated manual acceptance session where it makes sense.
+I have run into this in my own projects, particularly with long CI pipelines and too many separate manual acceptance rounds. I prefer fast feedback during development, broader checks before merge when required, and one consolidated manual acceptance session per story, rather than repeatedly interrupting implementation to test unfinished work.
 
 A typo does not need the same workflow as an authentication change.
 
@@ -165,7 +177,7 @@ I still make the final decision.
 
 ## Try it on your next feature
 
-You do not need a complicated multi-agent framework. Take one moderately sized feature and try this: discuss the idea in ChatGPT, turn the discussion into a short brief, let a coding agent inspect the repository and implement an approved plan, then bring the actual result back for review.
+You do not need a complicated multi-agent framework. Take one moderately sized feature and try this: discuss the idea in ChatGPT, turn the discussion into a short brief, let a coding agent inspect the repository and implement an approved plan, then review the actual changes yourself and with ChatGPT. Run the product, test the story against its acceptance criteria, and approve it only when you are satisfied with the result.
 
 Start with these three questions:
 
