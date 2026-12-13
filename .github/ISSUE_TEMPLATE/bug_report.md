@@ -26,7 +26,7 @@ If applicable, add screenshots to help explain your problem.
 **System Info (if dev / build issue):**
 
 - OS: [e.g. iOS]
-- Bun / Node version (please ensure you are using Bun 1.0+ or Node.js 24+)
+- Bun / Node version (please use Bun 1.4.5 and Node.js 26.15.0+ within the 26.x series)
 - Package manager version
 
 **Browser Info (if display / formatting issue):**
