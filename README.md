@@ -31,7 +31,8 @@ A modern, high-performance personal portfolio website built with Next.js 16, fea
 
 ### Prerequisites
 
-- Bun 1.0+ (or Node.js 24+)
+- Node.js 26.15.0+ (within the 26.x series)
+- Bun 1.4.5
 
 ### Installation
 

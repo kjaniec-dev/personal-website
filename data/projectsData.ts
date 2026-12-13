@@ -1,8 +1,5 @@
 export type ProjectStatus =
-	| "open-source"
-	| "live-saas"
-	| "client-work"
-	| "experiment";
+	"open-source" | "live-saas" | "client-work" | "experiment";
 
 export interface Project {
 	title: string;
