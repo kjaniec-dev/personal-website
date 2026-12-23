@@ -35,7 +35,7 @@
 		"web-vitals": "6.2.3"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.11",
+		"@biomejs/biome": "2.6.12",
 		"@next/bundle-analyzer": "16.5.3",
 		"@tailwindcss/forms": "0.5.11",
 		"@tailwindcss/postcss": "4.3.5",
@@ -50,7 +50,7 @@
 		"hast-util-from-html-isomorphic": "2.0.0",
 		"husky": "9.1.7",
 		"jsdom": "31.3.0",
-		"lint-staged": "17.7.0",
+		"lint-staged": "17.7.1",
 		"next-contentlayer2": "0.5.8",
 		"postcss": "8.5.35",
 		"reading-time": "1.5.0",
