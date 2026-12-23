@@ -247,7 +247,3 @@ Edit `data/siteMetadata.js`
 
 - **Hero animation double-play (commit `caa5fa3`):** Fixed mobile remount issue with HeroAnimationWrapper
 - **Hero redesign (commit `d8e119e`):** Modern glassmorphic design, improved theme switch and search button
-
-## Performance Monitoring
-
-- **Web Vitals:** Tracked via `components/WebVitals.tsx`
