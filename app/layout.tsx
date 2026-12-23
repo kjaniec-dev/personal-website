@@ -9,7 +9,6 @@ import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import SearchProviderWrapper from "@/components/SearchProviderWrapper";
 import SectionContainer from "@/components/SectionContainer";
-import WebVitalsReporter from "@/components/WebVitals";
 import siteMetadata from "@/data/siteMetadata";
 import { ThemeProviders } from "./theme-providers";
 
@@ -139,7 +138,6 @@ export default function RootLayout({
 				</div>
 
 				<ThemeProviders>
-					<WebVitalsReporter />
 					<SectionContainer>
 						<SearchProviderWrapper
 							searchConfig={siteMetadata.search as SearchConfig}
