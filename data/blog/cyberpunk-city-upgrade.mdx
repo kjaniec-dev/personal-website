@@ -1,0 +1,73 @@
+---
+title: 'Cyberpunk Resume Game Upgrade: A Rebuilt Neon City'
+date: '2026-12-27T08:00:00Z'
+lastmod: '2026-12-27'
+tags: ['typescript', 'frontend', 'showcase']
+draft: false
+summary: 'My interactive 3D resume got a big upgrade: a rebuilt voxel city, wet neon reflections, livelier residents, Babylon.js 9.40, TypeScript 7.1 and Node 26.'
+images: ['/static/images/cyberpunk-city-v2-dock.jpg']
+layout: PostSimple
+---
+
+The [cyberpunk voxel city](/blog/cyberpunk-voxel-city-game) that doubles as my resume has been rebuilt. The idea is the same: walk around and collect 18 skill boxes. The city around them looks very different. You can try it at [3dresume.kjaniec.dev](https://3dresume.kjaniec.dev).
+
+![Towers and pink dock neons reflected in the water at night](/static/images/cyberpunk-city-v2-dock.jpg)
+
+## A city with a plan
+
+Before, most of the city was one apartment block repeated, tower tops were cut off and billboards never appeared. Now every block is divided into lots that face the streets, with eleven building designs spread across districts, shops at street level, landmarks, footbridges and towers that rise above the 16-block chunks.
+
+![Pixel Cafe and arcade storefronts on a rainy street corner](/static/images/cyberpunk-city-v2-street.jpg)
+
+## Light, rain and residents
+
+- **Wet streets** with low-resolution planar reflections, plus HDR bloom and ACES tone mapping
+- **Baked neon light**: neon spill and contact shadows are solved once at start-up into a 3D texture
+- **Weather** on the GPU: wind-driven rain, splashes, street mist and steaming manholes
+- **Shader details**: rooms behind windows, shop interiors, video walls and brickwork
+- **Residents** with eight looks, jointed limbs and their own gaits, who now keep to walkable ground
+
+Merging equal voxel faces also halved the triangle count of the city.
+
+## Under the hood
+
+| Tool        | Before  | After   |
+| ----------- | ------- | ------- |
+| Babylon.js  | 9.16.1  | 9.40.0  |
+| TypeScript  | 7.0.2   | 7.1.2   |
+| Vite        | 8.1.4   | 8.4.6   |
+| Node.js     | 22.12.0 | 26      |
+| Wrangler    | -       | 4.177.0 |
+
+The game is now deployed as static assets on Cloudflare Workers. Current Wrangler refused to start on the old pinned Node version, so moving to Node 26 was part of the same change.
+
+Here is the current `package.json`:
+
+```json
+{
+  "name": "cyberpunk-resume-game",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Cyberpunk voxel city built with Babylon.js - An interactive resume game",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.40.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
+  }
+}
+```
+
+Go for a walk in the rain: [3dresume.kjaniec.dev](https://3dresume.kjaniec.dev).
